@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Etappe – Roadtrip-Planer</title>
+<meta name="description" content="Roadtrip-Planer mit OpenStreetMap-Karte, Routen, Tagebuch und Abgleich über GitHub.">
+<meta name="theme-color" content="#C8341B">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Etappe">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://tiles.openfreemap.org">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+<symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+<symbol id="i-up" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+<symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+<symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+<symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></symbol>
+<symbol id="i-nav" viewBox="0 0 24 24"><path d="M3 11l18-8-8 18-2-8z"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 00-1-1H5a1 1 0 00-1 1v10a1 1 0 001 1h3"/></symbol>
+<symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
+<symbol id="i-magic" viewBox="0 0 24 24"><path d="M4 20L16 8M14 4v3M18 6h3M19 10v3"/></symbol>
+<symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="19" cy="12" r="1.3" fill="currentColor"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></symbol>
+<symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="5" r="2.2"/><path d="M8 19h7.5a3.5 3.5 0 000-7h-7a3.5 3.5 0 010-7H16"/></symbol>
+<symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5a2 2 0 012-2h13v16H6a2 2 0 00-2 2zM4 21V5M9 7h6"/></symbol>
+<symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></symbol>
+<symbol id="i-share" viewBox="0 0 24 24"><path d="M12 3v12M8 7l4-4 4 4M6 11H5v10h14V11h-1"/></symbol>
+<symbol id="i-loc" viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0114 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></symbol>
+<symbol id="i-locate" viewBox="0 0 24 24"><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="2" fill="currentColor"/></symbol>
+<symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></symbol>
+<symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18h10a4 4 0 00.5-7.97A6 6 0 006.2 9.1 4.5 4.5 0 007 18z"/></symbol>
+</svg>
+<div id="map" role="application" aria-label="Karte"></div>
+<div class="cats" id="cats" role="toolbar" aria-label="In der Nähe suchen"></div>
+<div class="mctl glass">
+  <button id="zin" aria-label="Hineinzoomen"><svg class="i"><use href="#i-plus"/></svg></button>
+  <button id="zout" aria-label="Herauszoomen"><svg class="i"><use href="#i-minus"/></svg></button>
+  <button id="zfit" aria-label="Route einpassen"><svg class="i"><use href="#i-fit"/></svg></button>
+  <button id="zme" aria-label="Mein Standort"><svg class="i"><use href="#i-locate"/></svg></button>
+  <button id="zstyle" aria-label="Kartenstil wechseln"><svg class="i"><use href="#i-layers"/></svg></button>
+</div>
+<div class="mapmsg glass" id="mapmsg">Karte wird geladen …</div>
+<div class="pop glass" id="pop" hidden role="dialog" aria-label="Ort auf der Karte"></div>
+<div class="toast glass" id="toast" hidden role="status"></div>
+
+<aside class="panel glass" id="panel" aria-label="Routenplaner">
+  <div class="grab" id="grab" role="button" tabindex="0" aria-label="Fenster vergrößern oder verkleinern"></div>
+  <div class="head" id="head">
+    <div class="trow">
+      <label class="tpick"><b id="tname"></b><svg class="i"><use href="#i-down"/></svg><select id="tripSel" aria-label="Route wählen"></select></label>
+      <button class="cbtn" id="tmenu" aria-label="Routen-Aktionen"><svg class="i"><use href="#i-more"/></svg></button>
+    </div>
+    <div class="stats" id="stats"></div>
+    <div class="sync" id="sync" role="status"></div>
+    <div class="sfield"><svg class="i"><use href="#i-search"/></svg><input id="q" type="text" placeholder="Ort, Adresse oder Koordinaten" autocomplete="off" enterkeyhint="search" aria-label="Ort suchen"><button class="cbtn" id="qx" hidden aria-label="Suche leeren" style="width:28px;height:28px"><svg class="i"><use href="#i-x"/></svg></button></div>
+    <div class="res" id="res"></div>
+  </div>
+  <div class="body" id="body"></div>
+  <nav class="tabbar glass" id="tabs" role="tablist" aria-label="Bereiche">
+    <button role="tab" data-t="route"><svg class="i"><use href="#i-route"/></svg>Route</button>
+    <button role="tab" data-t="journal"><svg class="i"><use href="#i-book"/></svg>Tagebuch</button>
+    <button role="tab" data-t="discover"><svg class="i"><use href="#i-compass"/></svg>Entdecken</button>
+    <button role="tab" data-t="places"><svg class="i"><use href="#i-star"/></svg>Orte</button>
+    <button role="tab" data-t="more"><svg class="i"><use href="#i-more"/></svg>Mehr</button>
+  </nav>
+</aside>
+<noscript>Diese App braucht JavaScript.</noscript>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" onerror="this.remove();var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js';document.body.appendChild(s)"></script>
+<script src="js/data.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
