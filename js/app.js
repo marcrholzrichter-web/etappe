@@ -55,7 +55,7 @@ const ui = {tab:'route', sel:null, detail:false, near:null, legOpen:null, q:'', 
 const trip = () => S.trips.find(t => t.id === S.cur) || S.trips[0];
 function save() { S.rev = Date.now(); lsSet(KEY, S); Sync.schedule(); }
 const hist = [];
-function mut(msg, fn) { hist.push(JSON.stringify(S)); if (hist.length > 40) hist.shift(); fn(); save(); render(); if (msg) toast(msg, true); }
+function mut(msg, fn) { hist.push(JSON.stringify(S)); if (hist.length > 40) hist.shift(); fn(); save(); const b = $('#body'), y = b ? b.scrollTop : 0, sameView = ui._v === ui.tab + ui.detail + ui.sel; render(); if (b && sameView) b.scrollTop = y; if (msg) toast(msg, true); }
 function undo() { if (!hist.length) return; S = JSON.parse(hist.pop()); normalize(); if (!trip().stops.some(s => s.id === ui.sel)) { ui.sel = null; ui.detail = false; } save(); render(); toast('Rückgängig gemacht'); }
 let tt; function toast(m, u) { const el = $('#toast'); el.innerHTML = `<span>${esc(m)}</span>${u ? '<button id="undoB">Widerrufen</button>' : ''}`; el.hidden = false; clearTimeout(tt); tt = setTimeout(() => el.hidden = true, 5000); }
 $('#toast').addEventListener('click', e => { if (e.target.id === 'undoB') { undo(); $('#toast').hidden = true; } });
@@ -66,7 +66,14 @@ const fKm = k => Math.round(k).toLocaleString('de-DE') + '\u00a0km';
 const fH = h => { const m = Math.round(h * 60); return m < 60 ? m + '\u00a0min' : `${m / 60 | 0}\u00a0h${m % 60 ? '\u00a0' + String(m % 60).padStart(2, '0') + '\u00a0min' : ''}`; };
 const pd = s => { if (!s) return null; const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const fD = d => d.toLocaleDateString('de-DE', {weekday:'short', day:'numeric', month:'short'});
-function dates(t) { let cur = null; const out = {}; for (const s of t.stops) { if (s.kind === 'via') continue; if (s.date) cur = pd(s.date); if (cur) { out[s.id] = new Date(cur); if (s.nights) cur = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() + +s.nights); } } return out; }
+const addD = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const dayDiff = (a, b) => Math.round((Date.UTC(b.getFullYear(), b.getMonth(), b.getDate()) - Date.UTC(a.getFullYear(), a.getMonth(), a.getDate())) / 864e5);
+const fDL = d => d.toLocaleDateString('de-DE', {weekday:'short', day:'numeric', month:'short', year:'numeric'});
+/* Anreise = eigenes Datum oder Abreise des vorherigen Stopps; Abreise = Anreise + Nächte */
+function dates(t) { let cur = null; const out = {}; for (const s of t.stops) { if (s.kind === 'via') continue; let auto = true; if (s.date) { cur = pd(s.date); auto = false; } if (cur) { const arr = new Date(cur), dep = addD(arr, +s.nights || 0); out[s.id] = {arr, dep, auto}; cur = dep; } } return out; }
+const nN = n => `${n} ${n == 1 ? 'Nacht' : 'Nächte'}`;
+const fRange = (d, n) => +n ? `${fD(d.arr)} → ${fD(d.dep)}` : fD(d.arr);
 const norm = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss').toLowerCase();
 
 /* ---------- Routen über OSRM (mit Schätzung als Rückfall) ---------- */
@@ -230,15 +237,21 @@ function renderHead() {
   const t = trip(), T = totals(t), D = dates(t), ds = Object.values(D);
   $('#tripSel').innerHTML = S.trips.map(x => `<option value="${esc(x.id)}"${x.id === t.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
   $('#tname').textContent = t.name;
-  let span = ''; if (ds.length) { const a = ds[0], l = ds[ds.length - 1], last = t.stops.filter(s => s.kind !== 'via').slice(-1)[0]; const e = new Date(l.getFullYear(), l.getMonth(), l.getDate() + (+last?.nights || 0)); span = `<span><b>${fD(a)} – ${fD(e)}</b></span>`; }
+  let span = ''; if (ds.length) span = `<span><b>${fD(ds[0].arr)} – ${fD(ds[ds.length - 1].dep)}</b></span>`;
   $('#stats').innerHTML = `<span><b>${T.n}</b> Stopps</span><span><b>${approx(T.est)}${fKm(T.km)}</b></span><span><b>${approx(T.est)}${fH(T.h)}</b></span><span><b>${T.nights}</b> Nächte</span>${span}`;
   document.querySelectorAll('#tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.t === ui.tab));
 }
 const legTxt = l => `<span class="${l.real ? '' : 'est'}">${approx(!l.real)}${fKm(l.km)} · ${fH(l.h)}</span>`;
+function tripCard(t, D) {
+  const real = t.stops.filter(s => s.kind !== 'via'); if (!real.length) return '';
+  const a = D[real[0].id], z = D[real[real.length - 1].id], nights = real.reduce((x, s) => x + (+s.nights || 0), 0);
+  return `<div class="trip"><button class="tc" data-a="dpstart" aria-label="Anreise wählen"><small>Anreise</small><b>${a ? esc(fD(a.arr)) : 'Datum wählen'}</b><span>${a ? a.arr.getFullYear() : '&nbsp;'}</span></button><button class="tc" data-a="dpend" aria-label="Abreise wählen"${a ? '' : ' disabled'}><small>Abreise</small><b>${z ? esc(fD(z.dep)) : '–'}</b><span>${z ? z.dep.getFullYear() : '&nbsp;'}</span></button><div class="tc"><small>Dauer</small><b>${a && z ? dayDiff(a.arr, z.dep) + 1 + ' Tage' : nights + ' Nächte'}</b><span>${nN(nights)}</span></div></div>`;
+}
 function renderRoute() {
   const t = trip(), D = dates(t); let h = '';
   if (!t.stops.length) return `<div class="empty">Noch keine Stopps.<br>Suche oben nach einem Ort oder tippe auf die Karte.</div>`;
   if (t.sample) h += `<p class="note">Beispielroute zum Ausprobieren – alles lässt sich ändern oder löschen.</p>`;
+  h += tripCard(t, D);
   let n = 0, open = false;
   t.stops.forEach((s, i) => {
     if (i === 0 || s.section) { if (open) h += '</div>'; let km = 0, hh = 0, est = false; for (let j = i + 1; j < t.stops.length && !t.stops[j].section; j++) { const l = legOf(t.stops[j - 1], t.stops[j]); km += l.km; hh += l.h; est = est || !l.real; }
@@ -248,8 +261,9 @@ function renderRoute() {
       if (ui.legOpen === s.id) h += [['avoidHw','Autobahnen meiden'], ['avoidToll','Maut meiden'], ['avoidFerry','Fähren meiden']].map(([k, lb]) => `<label class="sw"><span>${lb}</span><input type="checkbox" role="switch" data-leg="${k}" data-id="${s.id}"${o[k] ? ' checked' : ''}></label>`).join('') + (l.note ? `<p class="gf" style="margin:0 14px 8px">Dieser Routendienst konnte die Ausnahme nicht berücksichtigen.</p>` : '');
       h += '</div>'; }
     const via = s.kind === 'via'; if (!via) n++; const d = D[s.id];
-    const sub = via ? 'Via-Punkt' : [d ? fD(d) : '', s.time || '', s.nights ? `${s.nights} ${s.nights == 1 ? 'Nacht' : 'Nächte'}` : '', s.hl.length ? `${s.hl.length} Highlight${s.hl.length > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
-    h += `<div class="cell stop${ui.sel === s.id ? ' sel' : ''}" role="button" tabindex="0" draggable="true" data-a="open" data-id="${s.id}" aria-label="${esc(s.name)} – Details"><span class="badge${via ? ' via' : ''}">${via ? '' : n}</span><span class="tx"><b>${esc(s.name)}</b><small>${esc(sub) || 'Keine Details'}</small></span><svg class="i ch"><use href="#i-chev"/></svg></div>`;
+    const when = via ? '' : d ? fRange(d, s.nights) : '';
+    const sub = via ? 'Via-Punkt' : [s.nights ? nN(s.nights) : 'Durchfahrt', s.time ? 'an ' + s.time : '', s.hl.length ? `${s.hl.length} Highlight${s.hl.length > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
+    h += `<div class="cell stop${ui.sel === s.id ? ' sel' : ''}" role="button" tabindex="0" draggable="true" data-a="open" data-id="${s.id}" aria-label="${esc(s.name)} – Details"><span class="badge${via ? ' via' : ''}">${via ? '' : n}</span><span class="tx"><b>${esc(s.name)}</b>${when ? `<span class="when">${esc(when)}</span>` : ''}<small>${esc(sub)}</small></span><svg class="i ch"><use href="#i-chev"/></svg></div>`;
   });
   if (open) h += '</div>';
   if (t.stops.length > 1) h += `<div style="margin-top:16px"><a class="btn pri wide" href="${gmDir(t.stops)}" target="_blank" rel="noopener">${ico('nav')}Route in Google Maps starten</a></div>${t.stops.length > 11 ? '<p class="note">Google Maps übernimmt höchstens 9 Zwischenziele. Starte längere Routen abschnittsweise über die einzelnen Stopps.</p>' : ''}`;
@@ -291,10 +305,11 @@ function renderDetail() {
   const prev = t.stops[i - 1], D = dates(t), via = s.kind === 'via';
   let h = `<div class="navbar"><button data-a="back">${ico('back')}Route</button><h2>${esc(s.name)}</h2></div>`;
   h += `<div class="grp" style="margin-top:4px"><label class="fld full"><span>Name</span><input data-f="name" value="${esc(s.name)}"></label>`;
-  if (!via) h += `<label class="fld"><span>Ankunft</span><input type="date" data-f="date" value="${esc(s.date || '')}"></label><label class="fld"><span>Uhrzeit</span><input type="time" data-f="time" value="${esc(s.time || '')}"></label>
+  const d = D[s.id];
+  if (!via) h += `<button class="fld dpb" data-a="dparr"><span>Anreise${d && d.auto ? '<em>automatisch</em>' : ''}</span><b>${d ? esc(fDL(d.arr)) : 'Datum wählen'}</b></button><button class="fld dpb" data-a="dpdep"${d ? '' : ' disabled'}><span>Abreise</span><b>${d ? esc(fDL(d.dep)) : '–'}</b></button><label class="fld"><span>Ankunftszeit</span><input type="time" data-f="time" value="${esc(s.time || '')}"></label>
     <div class="fld"><span>Nächte</span><div class="step"><button data-a="nm" aria-label="Eine Nacht weniger">${ico('minus')}</button><output aria-live="polite">${+s.nights || 0}</output><button data-a="np" aria-label="Eine Nacht mehr">${ico('plus')}</button></div></div>`;
   h += `<label class="sw"><span>Via-Punkt<br><small style="color:var(--label2);font-size:13px">Lenkt die Strecke, ohne Stopp</small></span><input type="checkbox" role="switch" data-kind${via ? ' checked' : ''}></label></div>`;
-  if (!via && !s.date && D[s.id]) h += `<p class="gf">Ankunft berechnet: ${fD(D[s.id])}. Ein eigenes Datum setzt die folgenden Tage neu.</p>`;
+  if (!via) h += `<p class="gf">${d && d.auto ? 'Die Anreise übernimmt automatisch die Abreise des vorherigen Stopps.' : d ? 'Eigenes Anreisedatum – die folgenden Stopps richten sich danach.' : 'Lege eine Anreise fest, dann rechnet die App alle weiteren Daten selbst aus.'}${s.date && i > 0 ? ' <button class="lk" data-a="dpauto" style="min-height:32px;padding:0">Wieder automatisch</button>' : ''}</p>`;
   if (!via) h += gh('Notizen') + `<div class="grp"><label class="fld"><textarea data-f="note" aria-label="Notizen" placeholder="Reservierungen, Tipps, Erinnerungen">${esc(s.note || '')}</textarea></label></div>`;
   h += gh('Abschnitt') + `<div class="grp"><label class="fld full"><span>Ab hier</span><input data-f="section" value="${esc(s.section || '')}" placeholder="z. B. Woche 1"></label></div>`;
   h += gh('Highlights', s.hl.length ? String(s.hl.length) : '') + `<div class="grp">${s.hl.map((p, k) => `<div class="cell">${catDot(p.cat)}<span class="tx">${esc(p.name)}</span><button class="cbtn" data-a="hldel" data-k="${k}" aria-label="${esc(p.name)} entfernen">${ico('x')}</button></div>`).join('') || '<div class="cell"><span class="tx"><small>Noch keine – such unten in der Nähe oder tippe auf die Karte.</small></span></div>'}</div>`;
@@ -308,14 +323,14 @@ function renderJournal() {
   const t = trip(), D = dates(t); let day = 0;
   if (!t.stops.some(s => s.kind !== 'via')) return '<div class="empty">Das Tagebuch füllt sich mit deinen Stopps.</div>';
   let h = `<div style="margin-top:8px"><button class="btn wide" data-a="cptext">${ico('copy')}Reiseplan als Text kopieren</button></div><div class="grp" style="margin-top:14px">`;
-  t.stops.forEach((s, i) => { if (s.kind === 'via') return; day++; const d = D[s.id];
+  t.stops.forEach((s, i) => { if (s.kind === 'via') return; day++; const dd = D[s.id], d = dd && dd.arr;
     let lg = ''; if (i > 0) { let km = 0, hh = 0, est = false, j = i; do { const l = legOf(t.stops[j - 1], t.stops[j]); km += l.km; hh += l.h; est = est || !l.real; j--; } while (j > 0 && t.stops[j].kind === 'via'); lg = `<div class="jleg">${approx(est)}${fKm(km)} · ${fH(hh)} Fahrt</div>`; }
     h += `<div class="jday"><div class="jdate">${d ? `<b>${d.getDate()}</b><span>${d.toLocaleDateString('de-DE', {month:'short'})}<br>${d.toLocaleDateString('de-DE', {weekday:'short'})}</span>` : `<b>${day}</b><span>Stopp</span>`}</div><div>${lg}<h3>${esc(s.name)}</h3>
-    <div class="jmeta">${[s.time ? `Ankunft ${esc(s.time)}` : '', s.nights ? `${s.nights} ${s.nights == 1 ? 'Nacht' : 'Nächte'}` : 'Durchfahrt'].filter(Boolean).join(' · ')}</div>
+    <div class="jmeta">${[s.time ? `Ankunft ${esc(s.time)}` : '', s.nights ? nN(s.nights) + (dd ? ', Abreise ' + fD(dd.dep) : '') : 'Durchfahrt'].filter(Boolean).join(' · ')}</div>
     ${s.note ? `<p>${esc(s.note)}</p>` : ''}${s.hl.map(p => `<div class="hl">${catDot(p.cat)}<span>${esc(p.name)}</span></div>`).join('')}</div></div>`; });
   return h + '</div>';
 }
-function tripText(t) { const D = dates(t); return `${t.name}\n` + t.stops.filter(s => s.kind !== 'via').map((s, i) => `${i + 1}. ${s.name}${D[s.id] ? ' – ' + fD(D[s.id]) : ''}${s.nights ? ` (${s.nights} N.)` : ''}${s.note ? '\n   ' + s.note : ''}${s.hl.length ? '\n   Highlights: ' + s.hl.map(h => h.name).join(', ') : ''}`).join('\n') + (t.stops.length > 1 ? `\n\nRoute: ${gmDir(t.stops)}` : ''); }
+function tripText(t) { const D = dates(t); return `${t.name}\n` + t.stops.filter(s => s.kind !== 'via').map((s, i) => `${i + 1}. ${s.name}${D[s.id] ? ' – ' + fRange(D[s.id], s.nights) : ''}${s.nights ? ` (${s.nights} N.)` : ''}${s.note ? '\n   ' + s.note : ''}${s.hl.length ? '\n   Highlights: ' + s.hl.map(h => h.name).join(', ') : ''}`).join('\n') + (t.stops.length > 1 ? `\n\nRoute: ${gmDir(t.stops)}` : ''); }
 function mini(stops) {
   const ps = stops.map(byName).filter(Boolean); const xs = ps.map(p => p.lng), ys = ps.map(p => -Math.log(Math.tan(Math.PI / 4 + p.lat * Math.PI / 360)) * 57.3);
   const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys); const s = Math.min(260 / (x1 - x0 || 1), 76 / (y1 - y0 || 1)); const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
@@ -353,16 +368,54 @@ function renderMore() {
 }
 function renderBody(keepScroll) {
   const b = $('#body'), y = b.scrollTop;
-  const a = document.activeElement; if (keepScroll && a && b.contains(a) && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return;
+  const a = document.activeElement; if (keepScroll && a && b.contains(a) && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return; if (keepScroll && document.querySelector('.dp')) return;
   b.innerHTML = ui.tab === 'route' ? (ui.detail ? renderDetail() : renderRoute()) : ui.tab === 'journal' ? renderJournal() : ui.tab === 'discover' ? renderDiscover() : ui.tab === 'places' ? renderPlaces() : renderMore();
   if (keepScroll) b.scrollTop = y;
 }
-function render() { renderHead(); renderBody(); renderRes(); renderCats(); renderPop(); Map_.draw(); }
+function render() { ui._v = ui.tab + ui.detail + ui.sel; DP.close(); renderHead(); renderBody(); renderRes(); renderCats(); renderPop(); Map_.draw(); }
 function renderCats() { $('#cats').innerHTML = Object.entries(NEAR).map(([k, c]) => `<button class="chip glass" data-a="near" data-c="${k}" aria-pressed="${ui.near?.cat === k}"><span class="lt" style="background:${c.c}">${c.k}</span>${c.l}</button>`).join(''); }
 function renderPop() {
   const el = $('#pop'), p = ui.pop; if (!p) { el.hidden = true; return; } el.hidden = false; const sel = trip().stops.find(s => s.id === ui.sel); const last = trip().stops.slice(-1)[0];
   el.innerHTML = `<button class="cbtn x" data-a="pclose" aria-label="Schließen">${ico('x')}</button><div class="jmeta">${p.cat && COL[p.cat] ? esc(COL[p.cat].l) : esc(p.sub || 'Ort')}</div><h3>${esc(p.name)}</h3><div class="jmeta">${(+p.lat).toFixed(4)}, ${(+p.lng).toFixed(4)}${last ? ` · ca. ${fKm(hav(last, p) * 1.28)} vom letzten Stopp` : ''}${p.extra ? ' · ' + esc(p.extra) : ''}</div>
   <div class="row"><button class="btn pri" data-a="psmart">${ico('plus')}Zur Route</button><button class="btn" data-a="pend">Ans Ende</button><button class="btn" data-a="pvia">Via-Punkt</button>${sel ? `<button class="btn" data-a="phl">Highlight bei ${esc(sel.name)}</button>` : ''}<button class="cbtn" data-a="pstar" aria-label="Merken">${ico('star')}</button>${p.web ? `<a class="btn" href="${esc(p.web)}" target="_blank" rel="noopener">Website</a>` : ''}</div>`;
+}
+
+/* ---------- Eigener Kalender: schließt erst nach Auswahl oder Tipp daneben ---------- */
+const DP = (() => {
+  let el = null, anchor = null, view = null, opt = null;
+  const WD = ['Mo','Di','Mi','Do','Fr','Sa','So'];
+  function close() { if (!el) return; el.remove(); el = null; anchor = null; document.removeEventListener('pointerdown', outside, true); document.removeEventListener('keydown', key, true); removeEventListener('resize', place); document.removeEventListener('scroll', place, true); }
+  function outside(e) { if (el && !el.contains(e.target) && !(anchor && anchor.contains(e.target))) close(); }
+  function key(e) { if (e.key === 'Escape') { e.preventDefault(); close(); } }
+  function place() { if (!el || !anchor || !anchor.isConnected) return; const r = anchor.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight; let left = Math.min(Math.max(8, r.right - w), innerWidth - w - 8); let top = r.bottom + 6; if (top + h > innerHeight - 8) top = r.top - h - 6; if (top < 8) top = Math.max(8, (innerHeight - h) / 2); el.style.left = left + 'px'; el.style.top = top + 'px'; }
+  function draw() {
+    const y = view.getFullYear(), m = view.getMonth(), off = (new Date(y, m, 1).getDay() + 6) % 7, n = new Date(y, m + 1, 0).getDate(), today = iso(new Date());
+    let cells = ''; for (let i = 0; i < off; i++) cells += '<span></span>';
+    for (let d = 1; d <= n; d++) { const dt = new Date(y, m, d), v = iso(dt), dis = opt.min && dt < opt.min;
+      cells += `<button type="button" data-d="${v}" class="${v === opt.sel ? 'sel' : ''}${v === today ? ' today' : ''}${opt.mark && v === opt.mark ? ' rng' : ''}"${dis ? ' disabled' : ''} aria-label="${dt.toLocaleDateString('de-DE', {weekday:'long', day:'numeric', month:'long', year:'numeric'})}">${d}</button>`; }
+    el.innerHTML = `<div class="dpt">${esc(opt.title)}</div><div class="dph"><button type="button" data-nav="-1" aria-label="Vorheriger Monat">‹</button><b>${view.toLocaleDateString('de-DE', {month:'long', year:'numeric'})}</b><button type="button" data-nav="1" aria-label="Nächster Monat">›</button></div><div class="dpw">${WD.map(w => `<span>${w}</span>`).join('')}</div><div class="dpg">${cells}</div>${opt.extra ? `<div class="dpf"><button type="button" data-x>${esc(opt.extra.label)}</button></div>` : ''}`;
+    place();
+  }
+  function open(btn, o) {
+    if (el && anchor === btn) { close(); return; } close();
+    opt = o; anchor = btn; const base = o.sel ? pd(o.sel) : (o.min || new Date()); view = new Date(base.getFullYear(), base.getMonth(), 1);
+    el = document.createElement('div'); el.className = 'dp'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', o.title); document.body.appendChild(el);
+    el.addEventListener('click', e => { e.stopPropagation(); const nav = e.target.closest('[data-nav]'); if (nav) { view = new Date(view.getFullYear(), view.getMonth() + +nav.dataset.nav, 1); draw(); return; }
+      const d = e.target.closest('[data-d]'); if (d && !d.disabled) { const v = d.dataset.d, f = opt.pick; close(); f(v); return; }
+      if (e.target.closest('[data-x]')) { const f = opt.extra.fn; close(); f(); } });
+    draw(); document.addEventListener('pointerdown', outside, true); document.addEventListener('keydown', key, true); addEventListener('resize', place); document.addEventListener('scroll', place, true);
+    setTimeout(() => el && el.querySelector('.sel,[data-d]:not([disabled])')?.focus(), 30);
+  }
+  return {open, close};
+})();
+function pickArrival(btn, s, first) {
+  const D = dates(trip()), d = D[s.id];
+  DP.open(btn, {title:'Anreise ' + s.name, sel:d ? iso(d.arr) : null, pick:v => mut(`Anreise ${fD(pd(v))}`, () => { s.date = v; delete trip().sample; }),
+    extra:!first && s.date ? {label:'Wieder automatisch', fn:() => mut('Anreise wieder automatisch', () => { delete s.date; })} : null});
+}
+function pickDeparture(btn, s) {
+  const d = dates(trip())[s.id]; if (!d) return toast('Lege zuerst die Anreise fest');
+  DP.open(btn, {title:'Abreise ' + s.name, sel:iso(d.dep), min:d.arr, mark:iso(d.arr), pick:v => mut(`Abreise ${fD(pd(v))}`, () => { s.nights = Math.max(0, dayDiff(d.arr, pd(v))); delete trip().sample; })});
 }
 
 /* ---------- Action Sheets ---------- */
@@ -420,6 +473,11 @@ document.addEventListener('click', e => {
     case 'nm': case 'np': { const k = keep(); mut(null, () => { s.nights = Math.max(0, Math.min(60, (+s.nights || 0) + (a === 'np' ? 1 : -1))); delete t.sample; }); k(); break; }
     case 'del': mut(`„${s.name}“ gelöscht`, () => { t.stops.splice(i, 1); ui.sel = null; ui.detail = false; ui.near = null; }); break;
     case 'sstar': star(s); break;
+    case 'dparr': pickArrival(b, s, t.stops.filter(x => x.kind !== 'via')[0] === s); break;
+    case 'dpdep': pickDeparture(b, s); break;
+    case 'dpauto': mut('Anreise wieder automatisch', () => { delete s.date; }); break;
+    case 'dpstart': { const r = t.stops.filter(x => x.kind !== 'via'); if (r[0]) pickArrival(b, r[0], true); break; }
+    case 'dpend': { const r = t.stops.filter(x => x.kind !== 'via'); if (r.length) pickDeparture(b, r[r.length - 1]); break; }
     case 'hldel': { const k = keep(); mut('Highlight entfernt', () => s.hl.splice(+b.dataset.k, 1)); k(); break; }
     case 'near': { const k = keep(); runNear(b.dataset.c).then(k); k(); break; }
     case 'nhl': { const p = NI(); if (p) { const k = keep(); addHl(p); k(); } break; }
